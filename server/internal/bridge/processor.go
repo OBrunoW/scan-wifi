@@ -196,9 +196,12 @@ func (p *Processor) publishUDPStatus() {
 		Room:      GetAppRoom(),
 	}
 	if p.ml != nil {
-		if resp, ok := p.ml.Last(); ok && resp.Source != "" {
-			frame.MLSource = resp.Source
-			frame.Calibrated = resp.Calibrated
+		if resp, ok := p.ml.Last(); ok {
+			frame.Vitals = resp.Vitals
+			if resp.Source != "" {
+				frame.MLSource = resp.Source
+				frame.Calibrated = resp.Calibrated
+			}
 		}
 	}
 	p.hub.Broadcast(frame)
