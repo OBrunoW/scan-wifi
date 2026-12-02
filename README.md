@@ -21,19 +21,23 @@ make inference-venv
 
 Abra `http://127.0.0.1:8787`. CSI chega por UDP (`CSI_UDP=:9001`). Sem ESPs: `make server-demo` + `make inference-run`.
 
-Flash dos ESPs (um de cada vez no USB):
+Flash dos ESPs (um de cada vez no USB). O flash puxa sozinho a Wi-Fi ativa do PC e grava o IP LAN atual:
 
 ```bash
-make flash-esp32-node1 SERIAL=/dev/ttyUSB0
-make flash-esp32-node2 SERIAL=/dev/ttyUSB0
+make flash node=1
+make flash node=2
+make flash node=both
 ```
+
+Troca de rede: conecte o PC na Wi-Fi nova e rode de novo o `make flash node=…`.
 
 ## Scripts
 
 | Comando | Função |
 |---------|--------|
 | `./scripts/run_all.sh` | Sobe inference + server juntos |
-| `./scripts/flash_esp32.sh` | Build + flash do firmware |
+| `./scripts/sync_network.sh` | SSID/IP/gateway da Wi-Fi ativa → `.env` |
+| `./scripts/flash_esp32.sh` | Sync rede + build + flash do firmware |
 | `make server-build` | Binário Go em `server/scan-wifi` |
 | `make server-run` / `server-demo` | Go UDP multi-ESP / demo |
 | `make inference-run` | Só o microsserviço Python |
@@ -53,9 +57,10 @@ Arquivos: `.env` (local), `.env.prod` (produção), `.env.example` (git).
 | `DEVICE` | `cuda` | `cuda` ou `cpu` |
 | `SERIAL` | `/dev/ttyUSB0` | só flash do firmware |
 | `CSI_UDP` | `:9001` | escuta CSI dos ESPs |
-| `CSI_UDP_HOST` | IP LAN do PC | destino UDP no flash do firmware |
+| `CSI_UDP_HOST` | IP LAN do PC | destino UDP no flash (`make sync-network`) |
 | `CSI_NODE_ID` | `ESP_NODE_01` | id do nó no flash (`01` / `02`) |
-| `ROUTER` | `192.168.1.1` | gateway para ping CSI |
+| `ROUTER` | gateway da Wi-Fi | ping CSI (`make sync-network`) |
+| `SYNC_NETWORK` | `1` | `0` no flash para não puxar a rede do PC |
 | `CSI_STIM` | (vazio) | IPs extras de estímulo (CSV) |
 | `ROOM_W` / `ROOM_D` | `6` / `4.5` | Sala em metros |
 | `CALIBRATE_PACKETS` | `50` | Amostras por postura |
