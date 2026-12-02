@@ -11,6 +11,7 @@ import { WireframeMode } from './render/wireframe-mode.js';
 import { createPostfx } from './render/postfx.js';
 import { createSettingsPanel } from './ui/settings-panel.js';
 import { createHud } from './ui/hud.js';
+import { createVitalsPanel } from './ui/vitals-panel.js';
 import { createCalibrationPanel, requestJson } from './ui/calibration-panel.js';
 
 const wrap = document.getElementById('canvas-wrap');
@@ -46,6 +47,7 @@ const stage = createScene(wrap);
 const roomScene = createRoomScene(stage.scene);
 const store = new PeopleStore({ getRoom: () => room });
 const hud = createHud(document.getElementById('hud'));
+const vitalsPanel = createVitalsPanel(document.getElementById('vitals-panel'));
 
 const manager = new RenderModeManager({
   parent: stage.peopleGroup,
@@ -130,6 +132,7 @@ function applyStatus(msg) {
   const nowMs = Date.now();
   hud.onStreamFrame(nowMs, Array.isArray(msg.people) ? msg.people.length : 0);
   if (msg.room) applyRoom(msg);
+  vitalsPanel.update(msg.vitals);
 
   const people = Array.isArray(msg.people) ? msg.people : [];
   if (msg.presence && people.length > 0) {

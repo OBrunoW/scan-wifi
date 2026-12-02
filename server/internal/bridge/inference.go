@@ -61,11 +61,22 @@ type InferPerson struct {
 	Confidence float64 `json:"confidence"`
 }
 
+type InferVitals struct {
+	HeartRateBPM     *float64 `json:"heart_rate_bpm"`
+	HeartConfidence  float64  `json:"heart_confidence"`
+	BreathRateBPM    *float64 `json:"breath_rate_bpm"`
+	BreathConfidence float64  `json:"breath_confidence"`
+	EffectiveRateHz  float64  `json:"effective_rate_hz"`
+	WindowS          float64  `json:"window_s"`
+	Status           string   `json:"status"`
+}
+
 type InferPredictResp struct {
 	Persons    []InferPerson `json:"persons"`
 	Calibrated bool          `json:"calibrated"`
 	Source     string        `json:"source"`
 	Device     string        `json:"device"`
+	Vitals     *InferVitals  `json:"vitals,omitempty"`
 }
 
 type InferCalibrateReq struct {
