@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +16,14 @@ from features import signature_vector, stereo_window_tensor, zone_coords
 from mapping import triangulate
 from mapping import spatial_mapper
 from model import POSE_LABELS, PROFILE_LABELS, build_model
-from schemas import CSIPacketIn, PersonOut, PredictResponse, RoomIn, normalize_posture
+from schemas import CSIPacketIn, PersonOut, PredictResponse, RoomIn, VitalsOut, normalize_posture
 from stabilize import stabilizer
+from vitals import (
+    MAX_JUMP_BPM_BREATH,
+    MAX_JUMP_BPM_HEART,
+    VitalsEstimate,
+    estimate_vitals,
+)
 
 logger = logging.getLogger(__name__)
 WINDOW_SIZE = int(os.getenv("WINDOW_SIZE", "32"))
@@ -24,6 +32,13 @@ WEIGHTS_CANDIDATES = [
     ROOT / "weights" / "csi_model_weights.pth",
     ROOT / "weights" / "model_weights.pth",
 ]
+VITALS_WINDOW_S = 30.0
+VITALS_MAX_PACKETS = 600
+VITALS_MEDIAN_SIZE = 5
+VITALS_REJECTIONS_BEFORE_RESET = 4
+VITALS_JUMP_CONFIDENCE_FACTOR = 0.5
+VITALS_PRIMARY_NODE = "primary"
+VITALS_SECONDARY_NODE = "secondary"
 
 
 def local_posture(energy: float) -> str:
@@ -47,6 +62,137 @@ def _decode_xyz(raw: np.ndarray) -> tuple[float, float, float]:
     return float(raw[0]), float(raw[1]), float(raw[2])
 
 
+def smooth_estimate(history: list[float], current: float | None, max_jump: float) -> float | None:
+    if current is None:
+        return None
+    if not history:
+        return current
+    reference = history[-1]
+    return float(np.clip(current, reference - max_jump, reference + max_jump))
+
+
+class SignalSmoother:
+    def __init__(self, max_jump: float) -> None:
+        self.max_jump = max_jump
+        self.recent: deque[float] = deque(maxlen=VITALS_MEDIAN_SIZE)
+        self.rejections = 0
+
+    def update(self, value: float | None, confidence: float) -> tuple[float | None, float]:
+        limited = smooth_estimate(list(self.recent), value, self.max_jump)
+        if limited is None:
+            return None, 0.0
+        if limited == value:
+            self.rejections = 0
+            return self._accept(limited), confidence
+        self.rejections += 1
+        if self.rejections >= VITALS_REJECTIONS_BEFORE_RESET:
+            self.recent.clear()
+            self.rejections = 0
+            return self._accept(value), confidence
+        return self._accept(limited), confidence * VITALS_JUMP_CONFIDENCE_FACTOR
+
+    def _accept(self, value: float) -> float:
+        self.recent.append(value)
+        return float(np.median(self.recent))
+
+
+class NodeVitals:
+    def __init__(self) -> None:
+        self.packets: deque[tuple[int, int | None, np.ndarray]] = deque()
+        self.seen: set[tuple[str, int]] = set()
+        self.heart = SignalSmoother(MAX_JUMP_BPM_HEART)
+        self.breath = SignalSmoother(MAX_JUMP_BPM_BREATH)
+
+    def add(self, packet: CSIPacketIn) -> None:
+        if not packet.amp:
+            return
+        key = packet_key(packet)
+        if key is not None:
+            if key in self.seen:
+                return
+            self.seen.add(key)
+        self.packets.append((packet.ts_ms, key, np.asarray(packet.amp, dtype=np.float64)))
+        self._trim()
+
+    def _trim(self) -> None:
+        newest_ts = max(ts for ts, _, _ in self.packets)
+        oldest_allowed = newest_ts - VITALS_WINDOW_S * 1000.0
+        while self.packets and (len(self.packets) > VITALS_MAX_PACKETS or self.packets[0][0] < oldest_allowed):
+            _, key, _ = self.packets.popleft()
+            self.seen.discard(key)
+
+    def arrays(self) -> tuple[np.ndarray, np.ndarray] | None:
+        if not self.packets:
+            return None
+        width = len(self.packets[-1][2])
+        rows = [(ts, amp) for ts, _, amp in self.packets if len(amp) == width]
+        order = np.argsort([ts for ts, _ in rows], kind="stable")
+        ts_ms = np.asarray([rows[i][0] for i in order], dtype=np.float64)
+        amp = np.stack([rows[i][1] for i in order])
+        return amp, ts_ms
+
+    def estimate(self) -> VitalsEstimate | None:
+        data = self.arrays()
+        if data is None:
+            return None
+        raw = estimate_vitals(data[0], data[1], VITALS_WINDOW_S)
+        heart, heart_confidence = self.heart.update(raw.heart_rate_bpm, raw.heart_confidence)
+        breath, breath_confidence = self.breath.update(raw.breath_rate_bpm, raw.breath_confidence)
+        return VitalsEstimate(
+            heart_rate_bpm=heart,
+            heart_confidence=heart_confidence,
+            breath_rate_bpm=breath,
+            breath_confidence=breath_confidence,
+            effective_rate_hz=raw.effective_rate_hz,
+            window_s=raw.window_s,
+            status=raw.status,
+        )
+
+
+def packet_key(packet: CSIPacketIn) -> tuple[str, int] | None:
+    if packet.seq > 0:
+        return ("seq", packet.seq)
+    if packet.ts_ms > 0:
+        return ("ts", packet.ts_ms)
+    return None
+
+
+class VitalsTracker:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.nodes: dict[str, NodeVitals] = {}
+
+    def observe(self, packets: list[CSIPacketIn], packets2: list[CSIPacketIn] | None) -> VitalsOut | None:
+        with self.lock:
+            touched = self._ingest(packets, VITALS_PRIMARY_NODE) | self._ingest(packets2 or [], VITALS_SECONDARY_NODE)
+            estimates = [e for e in (self.nodes[name].estimate() for name in touched) if e is not None]
+        if not estimates:
+            return None
+        best = max(estimates, key=lambda e: (e.breath_confidence, e.heart_confidence))
+        return to_vitals_out(best)
+
+    def _ingest(self, packets: list[CSIPacketIn], fallback_node: str) -> set[str]:
+        touched: set[str] = set()
+        for packet in packets:
+            name = packet.node_id or fallback_node
+            node = self.nodes.setdefault(name, NodeVitals())
+            node.add(packet)
+            touched.add(name)
+        return touched
+
+
+def to_vitals_out(estimate: VitalsEstimate) -> VitalsOut:
+    return VitalsOut(
+        heart_rate_bpm=None if estimate.heart_rate_bpm is None else round(estimate.heart_rate_bpm, 1),
+        heart_confidence=round(estimate.heart_confidence, 3),
+        breath_rate_bpm=None if estimate.breath_rate_bpm is None else round(estimate.breath_rate_bpm, 1),
+        breath_confidence=round(estimate.breath_confidence, 3),
+        effective_rate_hz=round(estimate.effective_rate_hz, 2),
+        window_s=round(estimate.window_s, 1),
+        status=estimate.status,
+    )
+
+
 class InferenceService:
     def __init__(self) -> None:
         self.device = resolve_device()
@@ -54,6 +200,7 @@ class InferenceService:
         self.calibrator = Calibrator(self.device)
         self.weights_loaded = False
         self.weights_path: str | None = None
+        self.vitals_tracker = VitalsTracker()
         self.load_weights()
 
     def load_weights(self) -> bool:
@@ -217,4 +364,12 @@ class InferenceService:
             calibrated=calibrated or self.weights_loaded,
             source=source,
             device=str(self.device),
+            vitals=self._observe_vitals(packets, packets2),
         )
+
+    def _observe_vitals(self, packets: list[CSIPacketIn], packets2: list[CSIPacketIn] | None) -> VitalsOut | None:
+        try:
+            return self.vitals_tracker.observe(packets, packets2)
+        except Exception:
+            logger.exception("vitals estimation failed")
+            return None

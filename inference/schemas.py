@@ -85,11 +85,25 @@ class PersonOut(BaseModel):
     confidence: float
 
 
+VitalsStatus = Literal["ok", "warming_up", "heart_rate_too_low", "no_timestamps", "no_signal"]
+
+
+class VitalsOut(BaseModel):
+    heart_rate_bpm: float | None = None
+    heart_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    breath_rate_bpm: float | None = None
+    breath_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    effective_rate_hz: float = 0.0
+    window_s: float = 0.0
+    status: VitalsStatus
+
+
 class PredictResponse(BaseModel):
     persons: list[PersonOut]
     calibrated: bool
     source: str
     device: str
+    vitals: VitalsOut | None = None
 
 
 class CalibrateRequest(BaseModel):
