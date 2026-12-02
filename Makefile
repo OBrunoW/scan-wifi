@@ -5,6 +5,8 @@ export
 endif
 
 SERIAL ?= /dev/ttyUSB0
+SERIAL1 ?= /dev/ttyUSB0
+SERIAL2 ?= /dev/ttyUSB1
 ROUTER ?= 192.168.1.1
 HOST_BIND ?= 127.0.0.1
 PORT   ?= 8787
@@ -18,6 +20,20 @@ INFERENCE_URL ?= http://127.0.0.1:8790
 INFERENCE_PORT ?= 8790
 IDF_EXPORT ?= ~/.espressif/v6.1/esp-idf/export.sh
 VENV := $(ROOT)/inference/.venv
+node ?= 1
+SYNC_NETWORK ?= 1
+CSI_WIFI_SSID ?=
+CSI_WIFI_PASSWORD ?=
+
+ifeq ($(node),1)
+FLASH_NODE_ID := ESP_NODE_01
+else ifeq ($(node),2)
+FLASH_NODE_ID := ESP_NODE_02
+else ifeq ($(node),both)
+FLASH_NODE_ID :=
+else
+$(error node deve ser 1, 2 ou both (recebido: $(node)))
+endif
 
 .PHONY: help \
 	firmware-build firmware-flash firmware-monitor firmware-run \
@@ -25,18 +41,18 @@ VENV := $(ROOT)/inference/.venv
 	inference-venv inference-run inference-health \
 	collect-standing collect-sitting collect-lying collect-save collect-status \
 	train make-train map-status map-reset \
-	run-all flash-esp32 flash-esp32-node1 flash-esp32-node2 flash-both up \
-	build-firmware build-server run-server
+	run-all flash flash-esp32 flash-esp32-node1 flash-esp32-node2 flash-both up \
+	sync-network build-firmware build-server run-server
 
 help:
-	@echo "Firmware:  make firmware-build|flash|monitor|run"
+	@echo "Firmware:  make firmware-build|firmware-flash|firmware-monitor|firmware-run"
 	@echo "Server:    make server-build|server-run|server-demo"
 	@echo "Inference: make inference-venv|inference-run|inference-health"
 	@echo "ML:        make collect-standing|sitting|lying + collect-save POSTURE=..."
 	@echo "Train:     make train   (alias: make-train)"
 	@echo "All:       make run-all   |   ./scripts/run_all.sh"
-	@echo "Flash:     make flash-both  (grava os dois ESPs; SERIAL1 e SERIAL2 nas portas)"
-	@echo "           make flash-esp32-node1 | flash-esp32-node2 SERIAL=/dev/ttyUSB0"
+	@echo "Rede:      make sync-network  (SSID/IP/gateway da Wi-Fi ativa -> .env)"
+	@echo "Flash:     make flash node=1|2|both"
 	@echo "Subir:     make up  (inference + server)"
 
 firmware-build:
@@ -51,21 +67,31 @@ firmware-monitor:
 firmware-run: firmware-build
 	sg dialout -c '. $(IDF_EXPORT) && cd $(ROOT)/firmware && idf.py -p $(SERIAL) flash monitor'
 
+sync-network:
+	$(ROOT)/scripts/sync_network.sh
+
+flash:
+ifeq ($(node),both)
+	$(MAKE) flash node=1 SERIAL=$(SERIAL1)
+	$(MAKE) flash node=2 SERIAL=$(SERIAL2)
+else
+	SERIAL=$(SERIAL) IDF_EXPORT=$(IDF_EXPORT) CSI_NODE_ID=$(FLASH_NODE_ID) \
+		SYNC_NETWORK=$(SYNC_NETWORK) CSI_UDP_HOST=$(CSI_UDP_HOST) \
+		CSI_WIFI_SSID="$(CSI_WIFI_SSID)" CSI_WIFI_PASSWORD="$(CSI_WIFI_PASSWORD)" \
+		$(ROOT)/scripts/flash_esp32.sh
+endif
+
 flash-esp32:
-	SERIAL=$(SERIAL) IDF_EXPORT=$(IDF_EXPORT) CSI_NODE_ID=$(CSI_NODE_ID) CSI_UDP_HOST=$(CSI_UDP_HOST) $(ROOT)/scripts/flash_esp32.sh
+	$(MAKE) flash node=$(node) SERIAL=$(SERIAL)
 
 flash-esp32-node1:
-	$(MAKE) flash-esp32 CSI_NODE_ID=ESP_NODE_01 CSI_UDP_HOST=$(CSI_UDP_HOST) SERIAL=$(SERIAL)
+	$(MAKE) flash node=1 SERIAL=$(SERIAL)
 
 flash-esp32-node2:
-	$(MAKE) flash-esp32 CSI_NODE_ID=ESP_NODE_02 CSI_UDP_HOST=$(CSI_UDP_HOST) SERIAL=$(SERIAL)
-
-SERIAL1 ?= /dev/ttyUSB0
-SERIAL2 ?= /dev/ttyUSB1
+	$(MAKE) flash node=2 SERIAL=$(SERIAL)
 
 flash-both:
-	$(MAKE) flash-esp32-node1 SERIAL=$(SERIAL1)
-	$(MAKE) flash-esp32-node2 SERIAL=$(SERIAL2)
+	$(MAKE) flash node=both
 
 up: run-all
 
