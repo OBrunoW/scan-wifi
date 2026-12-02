@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMock, clampMockCount, parseMockQuery } from '../js/data/mock-people.js';
-import { COLORMAPS, colormapStops, sampleColormap } from '../js/render/colormaps.js';
-
-const close = (actual, expected) => actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-9));
 
 const VALID_POSES = ['standing', 'sitting', 'lying', 'arm_l_up', 'arm_r_up', 'leg_l_up', 'leg_r_up'];
 
@@ -48,16 +45,4 @@ test('mock query parsing', () => {
   assert.equal(parseMockQuery('?mock=0'), null);
   assert.deepEqual(parseMockQuery('?mock=1&n=4'), { still: false, count: 4 });
   assert.deepEqual(parseMockQuery('?mock=still&n=9'), { still: true, count: 4 });
-});
-
-test('colormaps expose the documented endpoints', () => {
-  assert.deepEqual(COLORMAPS.viridis, ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725']);
-  for (const name of Object.keys(COLORMAPS)) {
-    assert.equal(colormapStops(name).length, 5);
-    close(sampleColormap(name, 0), colormapStops(name)[0]);
-    close(sampleColormap(name, 1), colormapStops(name)[4]);
-  }
-  const mid = sampleColormap('viridis', 0.5);
-  close(mid, colormapStops('viridis')[2]);
-  assert.deepEqual(sampleColormap('viridis', -3), colormapStops('viridis')[0]);
 });

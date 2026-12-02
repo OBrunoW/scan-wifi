@@ -27,24 +27,14 @@ export function describeStream(nowMs, lastFrameMs, intervalMs) {
   return `${Math.round(intervalMs)} ms`;
 }
 
-export function describeCalibration(active) {
-  if (!active) return 'nenhuma';
-  if (typeof active.lomo_mean_m !== 'number') return active.id;
-  return `${active.id} · lomo ${active.lomo_mean_m.toFixed(2)} m`;
-}
-
 export function createHud(element) {
   const meter = new FpsMeter();
   let lastFrameMs = 0;
   let intervalMs = 0;
   let people = 0;
   let renderedAt = 0;
-  let calibration = null;
 
   return {
-    setCalibration(active) {
-      calibration = active;
-    },
     onStreamFrame(nowMs, peopleCount) {
       if (lastFrameMs) intervalMs = nowMs - lastFrameMs;
       lastFrameMs = nowMs;
@@ -55,7 +45,7 @@ export function createHud(element) {
       if (nowMs - renderedAt < HUD_REFRESH_MS) return;
       renderedAt = nowMs;
       element.textContent =
-        `fps ${meter.fps().toFixed(0)} · pessoas ${people} · stream ${describeStream(nowMs, lastFrameMs, intervalMs)} · cal ${describeCalibration(calibration)}`;
+        `fps ${meter.fps().toFixed(0)} · pessoas ${people} · stream ${describeStream(nowMs, lastFrameMs, intervalMs)}`;
     },
   };
 }
