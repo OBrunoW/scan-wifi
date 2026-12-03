@@ -81,8 +81,8 @@ def list_calibrations(root: Path = CALIBRATION_DIR) -> list[dict]:
             continue
         try:
             items.append(summarize(load_calibration(directory.name, root)))
-        except CalibrationError:
-            logger.exception("calibration %s unreadable; skipped in listing", directory.name)
+        except CalibrationError as error:
+            logger.warning("calibration %s unreadable; skipped in listing: %s", directory.name, error)
     return sorted(items, key=lambda item: item.get("created_at") or 0, reverse=True)
 
 
